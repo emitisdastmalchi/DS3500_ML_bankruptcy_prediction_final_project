@@ -1,3 +1,4 @@
+from typing import List
 from pydantic import BaseModel, Field
 
 
@@ -19,3 +20,15 @@ class PredictionResult(BaseModel):
 
 
 ratio_cols = list(CompanyRatios.model_fields)
+
+class HistoryRecord(CompanyRatios):
+    """One saved prediction: the 9 input ratios plus its result."""
+    id: int
+    created_at: str
+    probability: float
+    risk_level: str
+
+
+class HistoryResponse(BaseModel):
+    count: int
+    predictions: List[HistoryRecord]

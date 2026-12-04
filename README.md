@@ -115,3 +115,33 @@ python -m pytest tests/ -v
 ---
 
 <!-- Feature 2 (Sophia), Feature 3 (Risha), and Feature 4 (Joshua) sections go below -->
+## Feature 2: Prediction History (Sophia)
+
+
+**What it does:** every prediction made through `/predict` is saved to SQLite. The Prediction History page lets the user filter past predictions by risk level and date and see a table, a risk-level breakdown chart, and risk scores over time.
+
+### Storage (`api/history_db.py`)
+- Table `predictions` in `data/predictions.db` (created automatically on first use)
+- Stores a timestamp (UTC), the 9 input ratios, the probability, and the risk level
+- Queries use parameterized SQL (`?` placeholders) to avoid SQL injection
+
+### API: `GET /history`
+- **Optional filters:** `risk_level` (low / medium / high), `start_date`, `end_date` (YYYY-MM-DD), `limit` (1–500, default 50)
+- **Output:** `{"count": 2, "predictions": [ ... ]}`, newest first
+- Invalid filters (unknown risk level, limit out of range, start date after end date) return `422`
+
+### Tests (`tests/test_history.py`)
+| Test | Checks |
+|---|---|
+| `test_prediction_is_saved_to_history` | a prediction made through `/predict` appears in `/history` with matching values |
+| `test_filter_by_risk_level` | the risk level filter returns only matching rows |
+| `test_limit_returns_newest_first` | `limit` caps the results and the newest comes first |
+| `test_invalid_risk_level_returns_422` | an unknown risk level is rejected |
+| `test_start_after_end_returns_422` | an invalid date range is rejected |
+
+Tests use a temporary database, so they never change real history data.
+
+### Limitations
+- History is stored locally, so each person running the app has their own history
+- Dates are in UTC, which may differ from local time late in the day
+

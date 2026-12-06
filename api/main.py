@@ -7,7 +7,7 @@ import joblib
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
 
-from api import history_db
+from api import history_db, model_eval
 from api.schemas import CompanyRatios, HistoryResponse, PredictionResult, ratio_cols
 
 model_path = Path(__file__).resolve().parent.parent / "models" / "model.joblib"
@@ -58,3 +58,7 @@ def get_history(
         raise HTTPException(status_code=422, detail="start_date must be on or before end_date")
     rows = history_db.get_history(level, start_date, end_date, limit)
     return {"count": len(rows), "predictions": rows}
+
+
+# Feature 3 (Risha): model evaluation (/model/metrics and /explain)
+app.include_router(model_eval.router)

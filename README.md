@@ -10,7 +10,7 @@ A Streamlit + FastAPI application that predicts whether a US public company is a
 |---|---|---|
 | Emitis | Feature 1: Bankruptcy prediction model and `/predict` endpoint | `feature/predict` |
 | Sophia | Feature 2: Prediction history | `feature/history` |
-| Risha | Feature 3: Model evaluation and explanation | `feature/model-eval` |
+| Risha | Feature 3: Model evaluation and explanation | `feature/model-evaluation` |
 | Joshua | Feature 4: Company lookup and what-if simulator | `feature/whatif` |
 
 ## Setup
@@ -144,4 +144,72 @@ Tests use a temporary database, so they never change real history data.
 ### Limitations
 - History is stored locally, so each person running the app has their own history
 - Dates are in UTC, which may differ from local time late in the day
+
+---
+
+## Feature 3: Model Evaluation and Explanation (Risha)
+
+**What it does:** the Model Evaluation page shows how accurate the model is and why it predicts what it does. It compares Feature 1's logistic regression with a random forest and two simple baselines, all scored on the same held-out test companies.
+
+### Models compared (`evaluate_models.py`)
+
+| Model | What it is |
+|---|---|
+| Never bankrupt | Baseline that always predicts "alive". Very high accuracy, but catches no bankruptcies |
+| Altman Z-score | Textbook baseline built from 5 of our ratios (`1.2*WC/TA + 1.4*RE/TA + 3.3*EBIT/TA + 0.6*MV/TL + 1.0*S/TA`); flags a company when Z < 1.81 |
+| Logistic regression | Feature 1's `models/model.joblib` |
+| Random forest | 100 trees, max depth 8, `class_weight="balanced_subsample"`, trained on the same training companies as Feature 1 |
+
+- **Same split as Feature 1:** the script re-creates the 80/20 split by company and stops with an error if `data/test_set.csv` doesn't match, so no model is scored on companies it trained on
+- **Metrics:** accuracy, precision, recall, F1, ROC-AUC, PR-AUC and the confusion matrix. Predictions use a cutoff of 0.5 for both ML models
+- **Explanation:** permutation importance (how much PR-AUC drops when one ratio is shuffled) for both ML models, plus the logistic regression coefficients (inputs are standardized, so they are comparable)
+
+To (re)create the evaluation files, run from the project root:
+
+```bash
+python evaluate_models.py   # creates models/rf_model.joblib and models/metrics.json
+```
+
+**Results on the test set** (15,694 company-years from 1,795 companies, 139 bankruptcies = 0.9%):
+
+| Model | Accuracy | Precision | Recall | ROC-AUC | PR-AUC | Bankruptcies caught | False alarms |
+|---|---|---|---|---|---|---|---|
+| Never bankrupt | 0.991 | 0.000 | 0.000 | 0.500 | 0.009 | 0 of 139 | 0 |
+| Altman Z-score | 0.634 | 0.019 | 0.777 | 0.775 | 0.023 | 108 of 139 | 5,708 |
+| Logistic regression | 0.611 | 0.019 | 0.871 | 0.813 | 0.030 | 121 of 139 | 6,086 |
+| Random forest | 0.920 | 0.063 | 0.576 | 0.877 | 0.072 | 80 of 139 | 1,191 |
+
+- **Accuracy is misleading:** "never bankrupt" has the best accuracy (99.1%) and finds nothing
+- **Both ML models beat the Altman Z-score on ROC-AUC and PR-AUC**, so the learned models rank risk better than the textbook formula
+- **The random forest ranks companies best** (highest ROC-AUC and PR-AUC) and raises about 5x fewer false alarms, but at the 0.5 cutoff it catches fewer bankruptcies (57.6% vs 87.1%). The logistic regression catches the most but flags far more healthy companies. Which is better depends on whether missing a bankruptcy or a false alarm is more costly
+- **Most important ratio:** market value / total liabilities for the random forest; current ratio and market value / liabilities for the logistic regression
+
+### API
+- `GET /model/metrics`: test set summary and all metrics for every model
+- `GET /explain`: feature importances for both ML models and the logistic regression coefficients. Optional `?model=random_forest` or `?model=logistic_regression` returns one model; an unknown model returns `422`
+- Both return `503` if `models/metrics.json` is missing or unreadable
+
+### Caching
+The API keeps the parsed `models/metrics.json` in memory so repeated requests don't re-read the file. The cache is keyed on the file's modified time: when `evaluate_models.py` writes a new `metrics.json`, the next request notices the change and reloads it, with no server restart.
+
+### Streamlit page (`app/pages/3_Model_Evaluation.py`)
+Test set summary, model comparison table and bar chart (pick any metric), confusion matrix for a chosen model, feature-importance chart, logistic regression coefficients, and a limitations note.
+
+### Tests (`tests/test_model_eval.py`)
+| Test | Checks |
+|---|---|
+| `test_metrics_have_expected_keys` | `/model/metrics` returns all four models with every metric |
+| `test_explain_returns_importances` | `/explain` returns importances for both models and can filter to one |
+| `test_explain_unknown_model_returns_422` | an unknown model name is rejected |
+| `test_missing_metrics_file_returns_503` | a missing metrics file gives a clear error |
+| `test_cache_reloads_when_file_changes` | changing the file invalidates the cache |
+| `test_altman_z_scores_healthy_above_distressed` | the Z-score gives the expected value and ordering |
+| `test_never_bankrupt_baseline_has_zero_recall_but_high_accuracy` | the baseline metrics and confusion matrix are correct |
+| `test_trained_models_beat_baselines` | using the real `metrics.json`, both ML models beat random guessing (PR-AUC) and the "never bankrupt" baseline (recall) |
+
+### Limitations
+- One train/test split, and few bankruptcies in the test set, so precision and PR-AUC are noisy
+- The same 0.5 cutoff is used for every model, which is not necessarily the best cutoff for each
+- Permutation importance can split credit between correlated ratios, and the same overlap can make a logistic regression coefficient look backwards (for example, working capital / assets shows as raising risk because it overlaps with the current ratio)
+- The Altman Z-score was designed in 1968 for manufacturers, so it is only a rough baseline
 

@@ -19,13 +19,6 @@ VALID_INPUT = {
     "sales_to_assets": 0.9,
 }
 
-
-@pytest.fixture(autouse=True)
-def temp_db(tmp_path, monkeypatch):
-    """Point every test at a fresh, empty database so tests never touch real data."""
-    monkeypatch.setattr(history_db, "DB_PATH", tmp_path / "test_predictions.db")
-
-
 def test_prediction_is_saved_to_history():
     pred = client.post("/predict", json=VALID_INPUT)
     assert pred.status_code == 200

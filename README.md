@@ -213,3 +213,56 @@ Test set summary, model comparison table and bar chart (pick any metric), confus
 - Permutation importance can split credit between correlated ratios, and the same overlap can make a logistic regression coefficient look backwards (for example, working capital / assets shows as raising risk because it overlaps with the current ratio)
 - The Altman Z-score was designed in 1968 for manufacturers, so it is only a rough baseline
 
+---
+
+## Feature 4: Company Lookup and What-If Simulator (Joshua)
+
+**What it does:** the user looks up a company from the dataset, sees how its bankruptcy risk score changed year by year, then moves sliders to change its ratios and sees how the risk would change. For example: "if this company's current ratio had been at the dataset median, would it still have been high risk?"
+
+### Storage (`api/companies_db.py`)
+- Table `companies` in `data/companies.db`: one row per company per year (8,971 companies, 78,680 company-years), with the 9 ratios and `bankrupt_next_year`
+- Built automatically from `data/clean_companies.csv` on first use (well under a second), and rebuilt when the CSV changes (for example after re-running `prepare_data.py`)
+- Queries use parameterized SQL. Search matches the `_` in names like `C_12` literally (in SQL `LIKE` it would otherwise be a wildcard)
+
+### API
+- `GET /companies`: search companies. Optional `search` (part of the name, case-insensitive), `bankrupt_only` (true/false), `limit` (1–500, default 50). Results are in natural order (C_2 before C_10)
+  - **Output:** `{"count": 1, "companies": [{"company_name": "C_7064", "first_year": 2004, "last_year": 2010, "num_years": 7, "went_bankrupt": true}]}`
+- `GET /companies/{name}`: every year of one company with the model's risk score for that year. Unknown company returns `404`
+- `POST /companies/{name}/whatif`: rescore one year with some ratios changed
+  - **Input:** `{"year": 2010, "changes": {"current_ratio": 1.9}}` (any subset of the 9 ratios)
+  - **Output:** the original and adjusted ratios, `original` and `adjusted` scores (`{"probability": ..., "risk_level": ...}`), and `change` (adjusted minus original)
+  - Changed ratios are validated with the same rules as `/predict`: a negative current ratio, an unknown ratio name, or a value that is not a finite number returns `422`. Unknown company or a year the company has no data for returns `404`
+  - **What-if scores are not saved to prediction history**, so moving sliders does not fill up Feature 2's history
+- All three return `503` if the company data or the model file is missing
+
+### Streamlit page (`app/pages/4_Company_What_If.py`)
+- Search box and "only companies that went bankrupt" filter, then pick a company
+- Summary (years of data, outcome, latest risk score) and a **risk score over time** chart with the 40% / 70% risk-level cutoffs. The what-if score is drawn on the same chart
+- Pick a year, then use the sliders (current ratio, market value / liabilities, ROA, debt/equity up front; the other 5 in an expander). Each slider starts at the company's actual value; its help text shows the dataset median
+- Shows the actual vs what-if score, the risk level of each, and which ratios were changed. **Reset** puts every slider back; **Save this scenario** sends it to `/predict`, which stores it in Prediction History (Feature 2)
+- The page reads an optional `API_URL` environment variable (default `http://127.0.0.1:8000`) in case port 8000 is taken: `API_URL=http://127.0.0.1:8001 streamlit run app/streamlit_app.py`
+
+**Try it:** search `C_7064` (went bankrupt after 2010). Its 2010 risk score is 76% (high). Move the current ratio from 0.07 to the dataset median of 1.90 and the score drops to 64% (medium). `C_6991` shows the model's risk score climbing steadily from 0% in 2000 to 99% in 2008, the year before it went bankrupt.
+
+### Tests (`tests/test_whatif.py`)
+| Test | Checks |
+|---|---|
+| `test_unknown_company_returns_404` | an unknown company is rejected by both the lookup and what-if endpoints |
+| `test_company_lookup_returns_years_and_scores` | a known company returns its years in order, the outcome, and a valid score for each year |
+| `test_search_matches_names_literally_in_natural_order` | search is case-insensitive, treats `_` literally, and sorts C_1 before C_10 |
+| `test_bankrupt_only_filter` | the filter returns only companies that went bankrupt, with the right summary |
+| `test_changing_input_changes_prediction` | changing ratios changes the score in the expected direction and only the changed ratios differ |
+| `test_no_changes_scores_the_same_as_predict` | with no changes, the what-if score matches `/predict` for the same ratios |
+| `test_whatif_does_not_save_to_history` | lookups and what-ifs never write to prediction history |
+| `test_unknown_year_returns_404` | a year the company has no data for is rejected, and the error lists the available years |
+| `test_invalid_whatif_request_returns_422` | negative current ratio, unknown ratio, NaN, Infinity, extra fields, and a missing year are rejected |
+| `test_reloads_when_csv_changes` | the companies table picks up changes to the CSV |
+| `test_missing_company_data_returns_503` | a missing CSV gives a clear error |
+
+Tests use a small temporary CSV and temporary databases, so they never change real data.
+
+### Limitations
+- **Ratios move together in real life** (taking on debt changes debt/equity *and* liabilities/assets), but each slider changes one ratio on its own, so some combinations are unrealistic
+- **The model is a logistic regression,** so each slider moves the risk in one direction only, and two directions look backwards: higher debt/equity slightly *lowers* the score (negative equity, the real red flag, gives a negative debt/equity), and higher working capital / assets raises it because it overlaps with the current ratio. The current ratio and market value / liabilities have the biggest effect
+- The score is a relative risk score, not a true probability (see Feature 1), so the size of the change is more meaningful than the exact number
+- Company names are anonymized in the dataset, so companies can't be looked up by their real names

@@ -1,4 +1,5 @@
 """Streamlit page for Feature 4: Company Lookup and What-If Simulator (Joshua)."""
+import inspect
 import math
 import os
 
@@ -23,6 +24,7 @@ RATIOS = {
     "sales_to_assets": ("Sales / total assets", 0.89, (0.0, 3.0)),
 }
 MAIN_RATIOS = ["current_ratio", "market_value_to_liabilities", "roa", "debt_to_equity"]
+SEARCH_MAX_CHARS = 50  # the API rejects longer searches
 RISK_BADGES = {
     "low": ("Low risk", ":material/check_circle:", "green"),
     "medium": ("Medium risk", ":material/warning:", "orange"),
@@ -49,7 +51,22 @@ def call(method, path, **kwargs):
 
 def risk_badge(level):
     label, icon, color = RISK_BADGES[level]
-    st.badge(label, icon=icon, color=color)
+    if hasattr(st, "badge"):
+        st.badge(label, icon=icon, color=color)
+    else:  # st.badge needs Streamlit 1.44+
+        st.markdown(f":{color}[{icon} {label}]")
+
+
+# Streamlit 1.51 replaced use_container_width=True with width="stretch"; support both.
+if "width" in inspect.signature(st.altair_chart).parameters:
+    FULL_WIDTH = {"width": "stretch"}
+else:
+    FULL_WIDTH = {"use_container_width": True}
+
+
+def is_dark_theme():
+    theme = getattr(getattr(st, "context", None), "theme", None)  # st.context.theme needs Streamlit 1.46+
+    return getattr(theme, "type", None) == "dark"
 
 
 def slider_range(value, typical):
@@ -60,7 +77,7 @@ def slider_range(value, typical):
 
 def risk_chart(years, whatif=None):
     """Risk score for every year, with the risk-level cutoffs and (optionally) the what-if score."""
-    dark = st.context.theme.type == "dark"
+    dark = is_dark_theme()
     blue, orange = ("#338ced", "#e76624") if dark else ("#257de0", "#f47230")
     surface, ink, ink2 = ("#191919", "#efefef", "#9c9c9c") if dark else ("#ffffff", "#191919", "#666666")
 
@@ -142,10 +159,12 @@ st.caption(
 
 # --- 1. Find a company ---
 c1, c2 = st.columns([2, 1], vertical_alignment="bottom")
-search = c1.text_input("Search company", placeholder="e.g. C_7064 (company names are anonymized)")
+search = c1.text_input(
+    "Search company", placeholder="e.g. C_7064 (company names are anonymized)", max_chars=SEARCH_MAX_CHARS
+)
 bankrupt_only = c2.checkbox("Only companies that went bankrupt")
 
-params = {"search": search.strip() or None, "bankrupt_only": bankrupt_only, "limit": 200}
+params = {"search": search.strip()[:SEARCH_MAX_CHARS] or None, "bankrupt_only": bankrupt_only, "limit": 200}
 found = call("GET", "/companies", params=params)
 if found["count"] == 0:
     st.info("No companies match. Try a different search, for example C_12.")
@@ -273,7 +292,7 @@ else:
         st.success(f"Saved: risk score {saved['probability']:.0%} ({saved['risk_level']}).")
 
 with chart_slot:
-    st.altair_chart(risk_chart(years, result if changes else None), width="stretch")
+    st.altair_chart(risk_chart(years, result if changes else None), **FULL_WIDTH)
     if company["went_bankrupt"]:
         st.caption(f"{name} went bankrupt after its {last_year} filing. Dashed lines mark the risk-level cutoffs.")
     else:

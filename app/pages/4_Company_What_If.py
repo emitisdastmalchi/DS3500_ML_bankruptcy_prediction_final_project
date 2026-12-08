@@ -24,6 +24,7 @@ RATIOS = {
     "sales_to_assets": ("Sales / total assets", 0.89, (0.0, 3.0)),
 }
 MAIN_RATIOS = ["current_ratio", "market_value_to_liabilities", "roa", "debt_to_equity"]
+SEARCH_MAX_CHARS = 50  # the API rejects longer searches
 RISK_BADGES = {
     "low": ("Low risk", ":material/check_circle:", "green"),
     "medium": ("Medium risk", ":material/warning:", "orange"),
@@ -158,10 +159,12 @@ st.caption(
 
 # --- 1. Find a company ---
 c1, c2 = st.columns([2, 1], vertical_alignment="bottom")
-search = c1.text_input("Search company", placeholder="e.g. C_7064 (company names are anonymized)")
+search = c1.text_input(
+    "Search company", placeholder="e.g. C_7064 (company names are anonymized)", max_chars=SEARCH_MAX_CHARS
+)
 bankrupt_only = c2.checkbox("Only companies that went bankrupt")
 
-params = {"search": search.strip() or None, "bankrupt_only": bankrupt_only, "limit": 200}
+params = {"search": search.strip()[:SEARCH_MAX_CHARS] or None, "bankrupt_only": bankrupt_only, "limit": 200}
 found = call("GET", "/companies", params=params)
 if found["count"] == 0:
     st.info("No companies match. Try a different search, for example C_12.")
